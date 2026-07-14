@@ -1,0 +1,98 @@
+# CreateBulkADUsers_Fixed.ps1
+
+# Import the Active Directory module
+Import-Module ActiveDirectory
+
+# Define the path to your CSV file
+$CsvPath = "C:\Users\admin-rscarpen\Documents\newusers.csv"
+
+# Import user data from the CSV file
+$Users = Import-Csv -Path $CsvPath
+
+# Initialize counters
+$successCount = 0
+$skipCount = 0
+$errorCount = 0
+
+# Loop through each row in the CSV
+foreach ($User in $Users) {
+    # Skip if SamAccountName is empty or null
+    if ([string]::IsNullOrWhiteSpace($User.SamAccountName)) {
+        Write-Warning "Skipping row with empty SamAccountName"
+        $skipCount++
+        continue
+    }
+    
+    # Assign variables
+    $FirstName = $User.FirstName
+    $LastName = $User.LastName
+    $SamAccountName = $User.SamAccountName.Trim()  # Remove any extra spaces
+    $UserPrincipalName = $User.UserPrincipalName
+    $Department = $User.Department
+    $Title = $User.Title
+    $Password = $User.Password
+    $OU = $User.OU
+    $Name = "$FirstName $LastName"
+    
+    # Validate SamAccountName doesn't contain invalid characters for LDAP filter
+    if ($SamAccountName -match "['*()\\/]") {
+        Write-Warning "SamAccountName '$SamAccountName' contains invalid characters. Skipping."
+        $skipCount++
+        continue
+    }
+    
+    # Check if user exists - USING SCRIPTBLOCK METHOD (more reliable)
+    try {
+        $existingUser = Get-ADUser -Filter {SamAccountName -eq $SamAccountName} -ErrorAction Stop
+        if ($existingUser) {
+            Write-Warning "User '$SamAccountName' already exists. Skipping."
+            $skipCount++
+            continue
+        }
+    }
+    catch [Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException] {
+        # User doesn't exist - this is what we want, continue to create
+        Write-Host "User '$SamAccountName' not found. Proceeding with creation..." -ForegroundColor Yellow
+    }
+    catch {
+        # Some other error occurred
+        Write-Warning "Error checking for user '$SamAccountName': $($_.Exception.Message)"
+        $errorCount++
+        continue
+    }
+    
+    # Create the user
+    try {
+        New-ADUser `
+            -Name $SamAccountName `
+            -GivenName $FirstName `
+            -Surname $LastName `
+            -Description $Name `
+            -SamAccountName $SamAccountName `
+            -UserPrincipalName $UserPrincipalName `
+            -Department $Department `
+            -Title $Title `
+            -DisplayName $SamAccountName `
+            -Path $OU `
+            -AccountPassword (ConvertTo-SecureString $Password -AsPlainText -Force) `
+            -Enabled $true `
+            -ChangePasswordAtLogon $false `
+            -ErrorAction Stop
+        
+        Write-Host "✓ Successfully created user: $SamAccountName" -ForegroundColor Green
+        $successCount++
+    }
+    catch {
+        Write-Warning "✗ Failed to create user $SamAccountName. Error: $($_.Exception.Message)"
+        $errorCount++
+    }
+}
+
+# Display summary
+Write-Host "`n========================================" -ForegroundColor Cyan
+Write-Host "BULK USER CREATION COMPLETED" -ForegroundColor Cyan
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host "Successfully created: $successCount" -ForegroundColor Green
+Write-Host "Skipped: $skipCount" -ForegroundColor Yellow
+Write-Host "Errors: $errorCount" -ForegroundColor Red
+Write-Host "Total processed: $($Users.Count)" -ForegroundColor White
